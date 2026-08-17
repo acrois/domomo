@@ -1,0 +1,13 @@
+{
+  "name": "domomo",
+  "user": "ubuntu",
+  "install": "./.cursor/install.sh",
+  "start": "./.cursor/start.sh",
+  "terminals": [
+    {
+      "name": "domomo",
+      "command": "bun watch"
+    }
+  ],
+  "ports": [3000, 9229]
+}
