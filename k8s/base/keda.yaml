@@ -1,0 +1,34 @@
+# Scale to 0 when idle. Requires KEDA in the cluster.
+# Free overlay caps at 1 replica on the slow pool.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: domomo
+  namespace: domomo
+spec:
+  scaleTargetRef:
+    name: domomo
+  minReplicaCount: 0
+  maxReplicaCount: 1
+  cooldownPeriod: 300
+  advanced:
+    restoreToOriginalReplicaCount: false
+  triggers:
+    - type: cron
+      metadata:
+        timezone: UTC
+        start: 0 0 * * *
+        end: 0 0 * * *
+        desiredReplicas: "0"
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: "60"
+    # Prefer the HTTP add-on when installed so traffic from 0 wakes a pod:
+    # - type: scaledobject.keda.sh/http
+    #   metadata:
+    #     hosts: "*"
+    #     path: "/"
+    #     serviceName: domomo
+    #     servicePort: "80"
+    #     targetPendingRequests: "1"

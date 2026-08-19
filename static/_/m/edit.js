@@ -1,5 +1,6 @@
 import { diffTrees, findNodeByIdRecursive, getNodeId } from '../w/web.js';
 import { fromDom } from 'https://esm.sh/hast-util-from-dom@5?bundle'
+import { colorsMatch, cursorForColor, nextSize, parseCssColor, toHex } from './color.js';
 
 const goodTags = ['SPAN', 'A', 'PRE', 'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6'];
 const incrTags = ['P', 'H6', 'H5', 'H4', 'H3', 'H2', 'H1'];
@@ -650,3 +651,147 @@ observer.observe(document, {
   characterDataOldValue: true,
 });
 //observer.disconnect();
+
+// --- keyboard-first color targeting and resize (designMode) ---
+let colorMode = false;
+let colorTargetHex = null;
+let colorApplyTo = "background";
+let resizeMode = false;
+
+const hoverEl = { current: null };
+document.addEventListener("pointerover", (e) => {
+  hoverEl.current = e.target;
+  if (colorMode && colorTargetHex) outlineMatches(colorTargetHex);
+}, true);
+
+const outlineMatches = (hex) => {
+  document.querySelectorAll(".color-match").forEach((el) => el.classList.remove("color-match"));
+  document.documentElement.style.setProperty("--domomo-color-target", hex);
+  document.body.querySelectorAll("*").forEach((el) => {
+    const cs = getComputedStyle(el);
+    if (colorsMatch(cs.color, hex) || colorsMatch(cs.backgroundColor, hex)) {
+      el.classList.add("color-match");
+    }
+  });
+};
+
+const sampleFrom = (el) => {
+  if (!el || el === document.documentElement) return null;
+  const cs = getComputedStyle(el);
+  const bg = parseCssColor(cs.backgroundColor);
+  const fg = parseCssColor(cs.color);
+  const parsed = bg ?? fg;
+  if (!parsed) return null;
+  colorApplyTo = bg ? "background" : "color";
+  return toHex(parsed);
+};
+
+const exitColorMode = () => {
+  colorMode = false;
+  document.body.style.cursor = "";
+  document.querySelectorAll(".color-match").forEach((el) => el.classList.remove("color-match"));
+  document.getElementById("domomo-color-popover")?.remove();
+};
+
+const applyHexToMatches = (hex) => {
+  document.querySelectorAll(".color-match").forEach((el) => {
+    if (colorApplyTo === "background") el.style.backgroundColor = hex;
+    else el.style.color = hex;
+  });
+};
+
+const showColorPopover = (hex) => {
+  document.getElementById("domomo-color-popover")?.remove();
+  const box = document.createElement("form");
+  box.id = "domomo-color-popover";
+  box.className = "color-popover";
+  box.innerHTML =
+    `<label>hex <input name="hex" value="${hex}" size="8" /></label>` +
+    `<input name="wheel" type="color" value="${hex.length === 7 ? hex : "#888888"}" />` +
+    `<button type="button" name="drop">eyedropper</button>` +
+    `<button type="submit">apply</button>`;
+  box.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const next = box.hex.value.trim();
+    if (parseCssColor(next)) {
+      colorTargetHex = toHex(parseCssColor(next));
+      outlineMatches(colorTargetHex);
+      applyHexToMatches(colorTargetHex);
+    }
+    exitColorMode();
+  });
+  box.wheel.addEventListener("input", () => {
+    box.hex.value = box.wheel.value;
+    colorTargetHex = box.wheel.value;
+    outlineMatches(colorTargetHex);
+  });
+  box.drop.addEventListener("click", async () => {
+    if (window.EyeDropper) {
+      try {
+        const result = await new window.EyeDropper().open();
+        box.hex.value = result.sRGBHex;
+        box.wheel.value = result.sRGBHex;
+        colorTargetHex = result.sRGBHex;
+        outlineMatches(colorTargetHex);
+      } catch {
+        /* user cancelled */
+      }
+    }
+  });
+  document.body.appendChild(box);
+  box.hex.focus();
+};
+
+document.addEventListener("keydown", (e) => {
+  if (document.designMode !== "on") return;
+  if (e.target && ["INPUT", "TEXTAREA"].includes(e.target.tagName)) return;
+
+  if (e.key === "Escape") {
+    exitColorMode();
+    resizeMode = false;
+    document.body.classList.remove("resize-mode");
+    return;
+  }
+
+  if (e.key === "c" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    if (e.shiftKey) {
+      if (!colorTargetHex) colorTargetHex = sampleFrom(hoverEl.current) ?? "#888888";
+      showColorPopover(colorTargetHex);
+      return;
+    }
+    colorMode = true;
+    colorTargetHex = sampleFrom(hoverEl.current) ?? sampleFrom(getCurrentEditingElement());
+    if (colorTargetHex) {
+      document.body.style.cursor = cursorForColor(colorTargetHex);
+      outlineMatches(colorTargetHex);
+    }
+    return;
+  }
+
+  if (e.key === "Enter" && colorMode && colorTargetHex) {
+    e.preventDefault();
+    showColorPopover(colorTargetHex);
+    return;
+  }
+
+  if (e.key === "r" && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+    e.preventDefault();
+    resizeMode = !resizeMode;
+    document.body.classList.toggle("resize-mode", resizeMode);
+    return;
+  }
+
+  if (resizeMode && e.key.startsWith("Arrow")) {
+    e.preventDefault();
+    const el = document.querySelector(".selected") || getCurrentEditingElement();
+    if (!el || el === document.body) return;
+    const cs = getComputedStyle(el);
+    const fine = e.shiftKey;
+    if (e.key === "ArrowRight") el.style.width = `${nextSize(cs.width, "grow", fine)}px`;
+    if (e.key === "ArrowLeft") el.style.width = `${nextSize(cs.width, "shrink", fine)}px`;
+    if (e.key === "ArrowDown") el.style.height = `${nextSize(cs.height, "grow", fine)}px`;
+    if (e.key === "ArrowUp") el.style.height = `${nextSize(cs.height, "shrink", fine)}px`;
+  }
+}, true);
+

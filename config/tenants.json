@@ -1,0 +1,18 @@
+{
+  "defaultOidc": {
+    "issuer": "https://keycloak.acrois.dev/realms/domomo",
+    "clientId": "domomo"
+  },
+  "tenants": [
+    {
+      "id": "localhost",
+      "plan": "free",
+      "domains": ["localhost", "127.0.0.1"],
+      "oidc": {
+        "issuer": "https://keycloak.acrois.dev/realms/domomo",
+        "clientId": "domomo-localhost",
+        "disabled": true
+      }
+    }
+  ]
+}

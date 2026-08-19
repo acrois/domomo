@@ -42,3 +42,28 @@
   /* box-sizing: border-box; */
   outline: 2px solid rgba(150, 0, 47, 0.75);
 }
+
+.color-match {
+  outline: 3px solid var(--domomo-color-target, magenta) !important;
+  outline-offset: 2px;
+}
+
+.color-popover {
+  position: fixed;
+  z-index: 10000;
+  right: 1rem;
+  bottom: 1rem;
+  padding: 0.75rem;
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid currentColor;
+  border-radius: 0.4rem;
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  font: 14px system-ui, sans-serif;
+}
+
+.resize-mode .selected {
+  outline: 2px dashed rgb(0, 150, 80);
+}

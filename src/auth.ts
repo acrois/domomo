@@ -1,159 +1,135 @@
-import { Elysia } from 'elysia';
-import { createRemoteJWKSet } from "jose";
-import jwt from "@elysiajs/jwt";
+import * as jose from "jose";
+import type { OidcConfig } from "./tenant.ts";
 
-export class BasicAuthError extends Error {
-  public code: string = 'BASIC_AUTH_ERROR';
-
-  constructor(public message: string = 'Authentication Required') {
-    super(message);
-  }
-}
-
-export interface BasicAuthUser {
-  username: string;
-  password: string;
-}
-
-export interface BasicAuthConfig {
-  users: BasicAuthUser[];
-  realm?: string;
-  errorMessage?: string;
-  exclude?: string[];
-  noErrorThrown?: boolean;
-}
-
-export class AuthError extends Error {
-  public code: string = 'AUTH_ERROR';
-
-  constructor (public message: string = 'Authentication Required') {
-    super(message);
-  }
-}
-
-const authPlugin = (env: any) => {
-  const AUD = env.JWKS_AUDIENCE;
-  const TEAM_DOMAIN = env.CFZT_TEAM;
-  const CERTS_URL = new URL(TEAM_DOMAIN ? `${TEAM_DOMAIN}/cdn-cgi/access/certs` : env.JWKS_CERT_URL);
-  const JWT_COOKIE = env.JWT_COOKIE;
-  const JWT_HEADER = env.JWT_HEADER;
-  const INTERNAL_SECRET = env.INTERNAL_SECRET;
-  const options = {
-    // issuer: TEAM_DOMAIN,
-    audience: AUD,
-  }
-  const config: BasicAuthConfig = {
-    users: [
-      { username: "internal", password: INTERNAL_SECRET },
-    ],
-    noErrorThrown: true,
-  }
-  const jwkset = createRemoteJWKSet(<URL>CERTS_URL);
-  return (app: Elysia) =>
-    app.use(
-      jwt({
-        name: 'jwt',
-        secret: jwkset,
-      })
-    )
-    .error({
-      AuthError,
-      BasicAuthError,
-    })
-    .derive({
-      as: 'global',
-    }, ({ headers }) => {
-      const authorization = headers?.authorization;
-      // console.log(authorization);
-
-      if (!authorization) {
-        return { basicAuth: { isAuthed: false, username: null } };
-      }
-
-      // @ts-ignore
-      const [username, password] = atob(authorization.split(' ')[1]).split(':');
-      // console.log(username, password, config.users);
-      const user = config.users.find(
-        (user) => user.username === username && user.password === password
-      );
-
-      if (!user) return { basicAuth: { isAuthed: false, username: null } };
-
-      return { basicAuth: { isAuthed: true, username: user.username } };
-    })
-    .derive({
-      as: 'global',
-    }, async ({ headers, cookie, jwt }) => {
-      // check cookies, then check headers
-      const token = JWT_COOKIE in cookie
-        ? cookie[JWT_COOKIE]!.value
-        : headers[JWT_HEADER];
-      return {
-        auth: token ? await jwt.verify(token, options) : null,
-      };
-    })
-    .onTransform({
-      as: 'global',
-    }, (ctx) => {
-      if (
-        !ctx.basicAuth.isAuthed &&
-        !config.noErrorThrown &&
-        ctx.path !== undefined && // handle elysia start event when ctx.path is undefined
-        // !isPathExcluded(ctx.path, config.exclude) &&
-        ctx.request.method !== 'OPTIONS'
-      )
-        throw new BasicAuthError(config.errorMessage ?? 'Unauthorized');
-    })
-    // .onError({
-    //   as: 'global',
-    // }, ({ code, error }) => {
-    //   if (code === 'BASIC_AUTH_ERROR') {
-    //     return new Response(error.message, {
-    //       status: 401,
-    //       headers: {
-    //         'WWW-Authenticate': `Basic${
-    //           config.realm ? ` realm="${config.realm}"` : ''
-    //         }`,
-    //       },
-    //     });
-    //   }
-    // })
-    .get('-', async ({ auth }) => {
-      return {
-        auth,
-      };
-    })
-    .onError({
-      as: 'global',
-    }, ({ code, error, set, request, path }) => {
-      const uri = new URL(request.url);
-      const domain = uri.hostname;
-      // console.log(error, code);
-      if (code == 'AuthError') {
-        set.status = 303;
-        const redirect = `${TEAM_DOMAIN}/cdn-cgi/access/login/${domain}?kid=${AUD}&redirect_url=${path}&meta={}`;
-        set.redirect = redirect;
-        // console.log('Authenticate', set.redirect);
-        return '';
-      }
-    })
-    .guard({
-      beforeHandle({ jwt, request, store }) {
-        const uri = new URL(request.url);
-        // console.log(store);
-        // console.log(request);
-
-        // allow localhost changes :)
-        if (uri.hostname.match(/.*\.?localhost/) !== null) {
-          return;
-        }
-
-        if (!jwt || !('email' in jwt) || !jwt.email) {
-          throw new AuthError()
-        }
-      },
-    }, (app) => app
-      .get('_', () => 'ok')
-    )
+export type Session = {
+  sub: string;
+  email?: string;
+  tenantId: string;
 };
-export default authPlugin;
+
+const SESSION_COOKIE = "domomo_session";
+const encoder = new TextEncoder();
+
+function secretKey(): Uint8Array {
+  const raw = Deno.env.get("SESSION_SECRET") ?? "dev-only-not-secret";
+  return encoder.encode(raw.padEnd(32, "0").slice(0, 32));
+}
+
+export function sessionCookieName() {
+  return SESSION_COOKIE;
+}
+
+export async function signSession(session: Session): Promise<string> {
+  return await new jose.SignJWT(session)
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime("12h")
+    .sign(secretKey());
+}
+
+export async function verifySession(token: string | undefined): Promise<Session | null> {
+  if (!token) return null;
+  try {
+    const { payload } = await jose.jwtVerify(token, secretKey());
+    if (typeof payload.sub !== "string" || typeof payload.tenantId !== "string") {
+      return null;
+    }
+    return {
+      sub: payload.sub,
+      email: typeof payload.email === "string" ? payload.email : undefined,
+      tenantId: payload.tenantId,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export type OidcDiscovery = {
+  authorization_endpoint: string;
+  token_endpoint: string;
+  jwks_uri: string;
+  end_session_endpoint?: string;
+};
+
+const discoveryCache = new Map<string, OidcDiscovery>();
+
+export async function discover(issuer: string): Promise<OidcDiscovery> {
+  const cached = discoveryCache.get(issuer);
+  if (cached) return cached;
+  const url = `${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`OIDC discovery failed for ${issuer}: ${res.status}`);
+  const json = await res.json() as OidcDiscovery;
+  discoveryCache.set(issuer, json);
+  return json;
+}
+
+export function authorizationUrl(
+  discovery: OidcDiscovery,
+  oidc: OidcConfig,
+  redirectUri: string,
+  state: string,
+  codeChallenge: string,
+): string {
+  const u = new URL(discovery.authorization_endpoint);
+  u.searchParams.set("response_type", "code");
+  u.searchParams.set("client_id", oidc.clientId);
+  u.searchParams.set("redirect_uri", redirectUri);
+  u.searchParams.set("scope", "openid email profile");
+  u.searchParams.set("state", state);
+  u.searchParams.set("code_challenge", codeChallenge);
+  u.searchParams.set("code_challenge_method", "S256");
+  return u.toString();
+}
+
+export async function exchangeCode(
+  discovery: OidcDiscovery,
+  oidc: OidcConfig,
+  redirectUri: string,
+  code: string,
+  codeVerifier: string,
+): Promise<{ sub: string; email?: string }> {
+  const body = new URLSearchParams({
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: redirectUri,
+    client_id: oidc.clientId,
+    code_verifier: codeVerifier,
+  });
+  const headers: Record<string, string> = {
+    "Content-Type": "application/x-www-form-urlencoded",
+  };
+  if (oidc.clientSecret) {
+    headers.Authorization = `Basic ${btoa(`${oidc.clientId}:${oidc.clientSecret}`)}`;
+  }
+  const res = await fetch(discovery.token_endpoint, { method: "POST", headers, body });
+  if (!res.ok) throw new Error(`OIDC token failed: ${res.status} ${await res.text()}`);
+  const json = await res.json() as { id_token?: string; access_token: string };
+  const jwt = json.id_token ?? json.access_token;
+  const JWKS = jose.createRemoteJWKSet(new URL(discovery.jwks_uri));
+  const { payload } = await jose.jwtVerify(jwt, JWKS, { issuer: oidc.issuer.replace(/\/$/, "") });
+  return {
+    sub: String(payload.sub),
+    email: typeof payload.email === "string" ? payload.email : undefined,
+  };
+}
+
+export function pkcePair(): { verifier: string; challenge: string } {
+  const verifier = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return { verifier, challenge: verifier }; // challenge filled async
+}
+
+export async function pkce(): Promise<{ verifier: string; challenge: string }> {
+  const verifierBytes = crypto.getRandomValues(new Uint8Array(32));
+  const verifier = btoa(String.fromCharCode(...verifierBytes))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return { verifier, challenge };
+}
+
+export function authDisabled(oidc: OidcConfig): boolean {
+  return oidc.disabled === true || Deno.env.get("DOMOMO_AUTH") === "off";
+}

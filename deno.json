@@ -1,0 +1,19 @@
+{
+  "tasks": {
+    "dev": "deno run --watch --allow-net --allow-read --allow-write --allow-env src/main.ts",
+    "start": "deno run --allow-net --allow-read --allow-write --allow-env src/main.ts",
+    "test": "deno test --allow-net --allow-read --allow-write --allow-env --allow-ffi test/functional_test.ts test/color_test.ts",
+  },
+  "imports": {
+    "hono": "npm:hono@4.7.7",
+    "hono/cookie": "npm:hono@4.7.7/cookie",
+    "rehype": "npm:rehype@13.0.2",
+    "jose": "npm:jose@5.9.6"
+  },
+  "compilerOptions": {
+    "strict": true,
+    "lib": ["deno.window", "dom"]
+  },
+  "nodeModulesDir": "none",
+  "exclude": ["node_modules", "data", "build", "test/dbeautiful.test.ts", "test/util-test.ts"]
+}
